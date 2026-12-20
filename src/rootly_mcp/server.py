@@ -135,9 +135,9 @@ def create_mcp_server(settings: Settings | None = None) -> FastMCP:
 
     client_factory: Callable[[], RootlyClient | None] = get_client_from_context
 
-    from .tools import action_items, alerts, incidents, navigation, org, postmortems, schedules
+    from .tools import action_items, alerts, incidents, navigation, org, postmortems, reviewed, schedules
 
-    for module in (navigation, incidents, alerts, schedules, postmortems, action_items, org):
+    for module in (navigation, incidents, alerts, schedules, postmortems, action_items, org, reviewed):
         module.register(mcp, client_factory)
 
     return mcp

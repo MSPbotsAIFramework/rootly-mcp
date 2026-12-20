@@ -33,7 +33,7 @@ DOMAINS: dict[str, tuple[str, list[str]]] = {
     ),
     "alerts": (
         "Alerts: list, acknowledge, resolve, create, update.",
-        ["rootly_alerts_list", "rootly_alerts_acknowledge", "rootly_alerts_resolve", "rootly_alerts_create", "rootly_alerts_update"],
+        ["rootly_alerts_get", "rootly_alerts_list", "rootly_alerts_acknowledge", "rootly_alerts_resolve", "rootly_alerts_create", "rootly_alerts_update"],
     ),
     "schedules": (
         "On-call schedules: list, get; who is on call now (oncalls list); hand off coverage (override create).",
@@ -57,6 +57,7 @@ DOMAINS: dict[str, tuple[str, list[str]]] = {
             "rootly_org_teams_patch",
             "rootly_org_teams_delete",
             "rootly_org_severities_list",
+            "rootly_org_severities_get",
             "rootly_org_current_user",
         ],
     ),

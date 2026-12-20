@@ -403,3 +403,15 @@ async def test_severities_list_has_no_offset_fields(monkeypatch):
     rec = Recorder({"severities": _paged_api(big=False)})
     result = await _call(monkeypatch, rec, "rootly_org_severities_list", {})
     assert "offset" not in result and "next_offset" not in result
+
+
+@pytest.mark.parametrize("name,key,path,projection", [
+    ("rootly_alerts_get", "alert_id", "alerts/x-1", {"status": "triggered"}),
+    ("rootly_org_severities_get", "severity_id", "severities/x-1", {"slug": "x-1"}),
+])
+async def test_reviewed_get(monkeypatch, name, key, path, projection):
+    attrs = {**projection, "notify_emails": ["private"], "description": "private"}
+    rec = Recorder({"GET " + path: {"data": {"id": "x-1", "attributes": attrs}}})
+    assert await _call(monkeypatch, rec, name, {key:"x-1"}) == {"id": "x-1", **projection}
+    assert "error" in await _call(monkeypatch, rec, name, {key: "../escape"})
+    assert len(rec.requests) == 1

@@ -24,6 +24,8 @@ from rootly_mcp.server import INSTRUCTIONS, create_mcp_server
 # Tool names are a public contract: existing agents and tenant connections
 # depend on them. Changing this snapshot is a breaking change.
 EXPECTED_TOOLS: dict[str, set[str]] = {
+    "rootly_alerts_get": {"alert_id"},
+    "rootly_org_severities_get": {"severity_id"},
     "rootly_navigate": {"domain"},
     "rootly_back": set(),
     "rootly_status": set(),
