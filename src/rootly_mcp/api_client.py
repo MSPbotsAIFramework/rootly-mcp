@@ -118,10 +118,20 @@ class RootlyClient:
     async def get(self, path: str, params: dict[str, Any] | None = None) -> Any:
         return await self.request("GET", path, params=params)
 
-    async def request(self, method: str, path: str, params: dict[str, Any] | None = None, body: Any = None) -> Any:
+    async def request(
+        self,
+        method: str,
+        path: str,
+        params: dict[str, Any] | None = None,
+        body: Any = None,
+        extra_headers: dict[str, str] | None = None,
+    ) -> Any:
         url = f"{self.base_url}/{path.strip('/')}"
         query = {k: _param_value(v) for k, v in (params or {}).items() if v is not None}
         headers = {"Authorization": f"Bearer {self._credentials.api_token}", "Accept": JSON_API}
+        for k, v in (extra_headers or {}).items():  # spec-declared headers (e.g. Idempotency-Key); never auth/content headers
+            if k.lower() not in ("authorization", "accept", "content-type", "content-length", "host"):
+                headers[k] = v
         content = None
         if body is not None:
             headers["Content-Type"] = JSON_API
@@ -161,6 +171,31 @@ class RootlyClient:
             if resp.status_code >= 400:
                 raise RootlyError(resp.status_code, _error_message(resp, path))
             return _parse_body(resp)
+
+
+class SpecClient:
+    """Adapter the spec-generated tools (tools/generated.py) call: ``request(method, path, params=, json_body=)``.
+
+    Paths in the generated table are the spec's (``/v1/...``); RootlyClient already
+    carries the ``/v1`` base, so it is stripped here. Credentials stay in RootlyClient.
+    """
+
+    def __init__(self, client: "RootlyClient"):
+        self._client = client
+
+    async def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+        json_body: Any = None,
+        headers: dict[str, str] | None = None,  # spec-declared headers only; content type stays JSON:API
+        side_effect: bool = False,
+    ) -> Any:
+        if path.startswith("/v1/"):
+            path = path[3:]
+        return await self._client.request(method, path, params=params, body=json_body, extra_headers=headers)
 
 
 def _param_value(value: Any) -> Any:
