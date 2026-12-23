@@ -175,6 +175,8 @@ async def run_tool(
         return error_envelope("invalid_argument", str(e), False)
     except Exception as e:  # noqa: BLE001 - tools must never raise
         logger.warning("tool=%s outcome=unexpected error=%s ms=%d", name, type(e).__name__, _ms(started))
+        if getattr(client, "sent_write", False):  # a change went out before the failure: the outcome is unknown
+            return error_envelope("upstream_error", f"Unexpected error: {type(e).__name__}. The change may already have been carried out. Check in Rootly first; do not run it again before that.", False)
         return error_envelope("upstream_error", f"Unexpected error: {type(e).__name__}", True)
     logger.info("tool=%s outcome=ok ms=%d", name, _ms(started))
     if result is None:

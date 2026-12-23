@@ -50,9 +50,7 @@ async def test_server_registers_generated_tools_only_behind_grant():
     names = {t.name for t in await create_mcp_server().list_tools()}
     assert not any(o["name"] in names for o in OPS)
     gated = {t.name: t for t in await create_mcp_server(check_grant=lambda n: True).list_tools()}
-    served = [o for o in OPS if o["cls"] == "read"]  # only plain reads are registered (generated.SERVED)
-    assert served and all(o["name"] in gated and gated[o["name"]].meta["requiresExplicitGrant"] is True for o in served)
-    assert not any(o["name"] in gated for o in OPS if o["cls"] != "read")
+    assert all(o["name"] in gated and gated[o["name"]].meta["requiresExplicitGrant"] is True for o in OPS)  # every class is registered
     assert "rootly_incidents_list" in names
 
 

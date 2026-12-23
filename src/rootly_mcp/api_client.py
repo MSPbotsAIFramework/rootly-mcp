@@ -85,13 +85,36 @@ def classify_status(status_code: int) -> tuple[str, bool]:
     return "upstream_error", True
 
 
+UNKNOWN_OUTCOME = (
+    "Result unknown: the change may already have been carried out. "
+    "Check in Rootly first; do not run it again before that."
+)
+NOT_CARRIED_OUT = (
+    "Not carried out: Rootly is rate limiting (HTTP 429). Nothing was changed. Wait a moment, then it can be sent again."
+)
+
+
 class RootlyError(Exception):
-    def __init__(self, status_code: int, message: str):
+    """An error from Rootly. ``write`` marks a request that changes data: its failures are worded by what is known
+    about the change (refused, not carried out, or unknown) and are never marked retryable, except a 429.
+    ``unknown`` marks a write whose HTTP status looks fine but whose answer confirms nothing."""
+
+    def __init__(self, status_code: int, message: str, *, write: bool = False, unknown: bool = False):
         self.status_code = status_code
         self.message = message
+        self.write = write
+        self.unknown = unknown
         super().__init__(f"Rootly API error {status_code}: {message}")
 
     def to_envelope(self) -> str:
+        if self.write:
+            if self.status_code == 429:
+                return error_envelope("rate_limited", NOT_CARRIED_OUT, True)
+            refused = 400 <= self.status_code < 500 and self.status_code != 408 and not self.unknown
+            if not refused:
+                return error_envelope("upstream_error", UNKNOWN_OUTCOME, False)
+            code, _ = classify_status(self.status_code)
+            return error_envelope(code, self.message, False)
         code, retryable = classify_status(self.status_code)
         return error_envelope(code, self.message, retryable)
 
@@ -111,6 +134,7 @@ class RootlyClient:
         self._credentials = credentials
         self._http = http_client
         self.base_url = API_BASE_URL
+        self.sent_write = False
 
     def _client(self) -> httpx.AsyncClient:
         return self._http or _get_shared_http_client()
@@ -125,7 +149,10 @@ class RootlyClient:
         params: dict[str, Any] | None = None,
         body: Any = None,
         extra_headers: dict[str, str] | None = None,
+        write: bool | None = None,
     ) -> Any:
+        write = method.upper() != "GET" if write is None else write
+        self.sent_write = self.sent_write or write
         url = f"{self.base_url}/{path.strip('/')}"
         query = {k: _param_value(v) for k, v in (params or {}).items() if v is not None}
         headers = {"Authorization": f"Bearer {self._credentials.api_token}", "Accept": JSON_API}
@@ -146,10 +173,10 @@ class RootlyClient:
                 resp = await self._client().request(method, url, params=query, content=content, headers=headers)
                 status = resp.status_code
             except httpx.TimeoutException:
-                status, error = 0, RootlyError(0, f"Timed out calling Rootly ({method} {path})")
+                status, error = 0, RootlyError(0, f"Timed out calling Rootly ({method} {path})", write=write)
             except httpx.RequestError as e:
                 status = 0
-                error = RootlyError(0, f"Network error calling Rootly ({method} {path}): {type(e).__name__}")
+                error = RootlyError(0, f"Network error calling Rootly ({method} {path}): {type(e).__name__}", write=write)
 
             logger.info(
                 "rootly_api method=%s path=%s status=%s ms=%d attempt=%d",
@@ -158,7 +185,7 @@ class RootlyClient:
 
             # 429 is refused before processing, so any method may retry it; other
             # failures are retried only for reads, so a write never runs twice.
-            retryable = status == 429 or (method == "GET" and (status == 0 or status >= 500))
+            retryable = status == 429 or (not write and (status == 0 or status >= 500))
             if retryable and attempt < _MAX_RETRIES:
                 delay = _retry_delay(resp, attempt)
                 if time.monotonic() - started + delay < _CALL_BUDGET_SECONDS:
@@ -169,8 +196,14 @@ class RootlyClient:
                 raise error
             assert resp is not None
             if resp.status_code >= 400:
-                raise RootlyError(resp.status_code, _error_message(resp, path))
-            return _parse_body(resp)
+                raise RootlyError(resp.status_code, _error_message(resp, path), write=write)
+            if 300 <= resp.status_code < 400:  # redirects are never followed
+                raise RootlyError(resp.status_code, f"Rootly answered with a redirect (HTTP {resp.status_code}) for {path}", write=write, unknown=True)
+            data = _parse_body(resp)
+            if write and resp.status_code != 204 and (data is None or (isinstance(data, dict) and set(data) == {"raw_response"})):
+                # a change answered with no usable body confirms nothing
+                raise RootlyError(resp.status_code, f"Rootly answered HTTP {resp.status_code} without a JSON body for {path}", write=True, unknown=True)
+            return data
 
 
 class SpecClient:
@@ -195,7 +228,7 @@ class SpecClient:
     ) -> Any:
         if path.startswith("/v1/"):
             path = path[3:]
-        return await self._client.request(method, path, params=params, body=json_body, extra_headers=headers)
+        return await self._client.request(method, path, params=params, body=json_body, extra_headers=headers, write=True if side_effect else None)
 
 
 def _param_value(value: Any) -> Any:

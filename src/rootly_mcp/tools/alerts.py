@@ -13,12 +13,13 @@
 # limitations under the License.
 """Alerts."""
 
+import json
 from typing import Annotated, Any, Literal
 
 from mcp.server.fastmcp import FastMCP
 from pydantic import Field
 
-from ..api_client import RootlyClient
+from ..api_client import RootlyClient, RootlyError
 from ._common import (
     READ_ONLY,
     WRITES,
@@ -125,10 +126,23 @@ def register(mcp: FastMCP, client_factory: ClientFactory) -> None:
                 attributes["status"] = new_status
             if attributes:
                 result["alert"] = single(await client.request("PATCH", f"alerts/{aid}", body=body("alerts", attributes, aid)))
-            if new_status == "acknowledged":
-                result["alert"] = await acknowledge(client, aid)
-            elif new_status == "resolved":
-                result["alert"] = await resolve(client, aid)
+            try:
+                if new_status == "acknowledged":
+                    result["alert"] = await acknowledge(client, aid)
+                elif new_status == "resolved":
+                    result["alert"] = await resolve(client, aid)
+            except RootlyError as exc:
+                if "alert" not in result:
+                    raise
+                # step 1 (the summary change) already succeeded; say so instead of asking for a full redo
+                return {
+                    "partial": True,
+                    "alert_id": aid,
+                    "summary_updated": True,
+                    "alert": result["alert"],
+                    "status_change_failed": json.loads(exc.to_envelope())["error"],
+                    "note": f"The summary was already changed on alert {aid}; only the status change to {new_status} failed. Do not repeat the summary change.",
+                }
             return result
 
         return await run_tool("rootly_alerts_update", client_factory, action)
